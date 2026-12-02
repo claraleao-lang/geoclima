@@ -133,6 +133,9 @@ permanece uma observação válida. Um ano isolado caracteriza o recorte observa
 - `python camadas_sp.py --inundacao` atualiza `data/inundacao_sp_sgb.zip` com os
   polígonos paulistas do serviço oficial do SGB. O mapa consulta a cópia local
   por município e exibe as classes oficiais, com geometria simplificada.
+- `python camadas_sp.py --carta-canas data/raw/sig_canas_sp_suscet.zip` prepara
+  a camada de inundação da [carta de Canas](https://rigeo.sgb.gov.br/handle/doc/21265)
+  a partir do pacote de dados vetoriais do SGB/IPT, de 2018, na escala 1:25.000.
 - `data/` guarda a malha e a série preparada. `data/raw/` aceita arquivos originais.
 
 ## Próximas sessões, 3–5 horas por semana

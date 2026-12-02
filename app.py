@@ -139,11 +139,12 @@ def show_flood_analysis(municipality, interpretation, flood, waterways, records,
 
     features = (flood or {}).get("features", [])
     if features:
+        source = flood.get("fonte", SGB_LAYER)
         classes = ", ".join(label.lower() for label in CLASSES
                             if any(feature["properties"]["classe"] == label for feature in features))
         st.markdown(f"**Terrenos suscetíveis.** A carta integrada identifica áreas de suscetibilidade {classes}. "
                     "Em áreas baixas junto aos cursos d’água, a cheia pode se espalhar além do leito. "
-                    f"Use os polígonos do mapa para localizar as áreas classificadas. [Cartografia do SGB]({SGB_LAYER})")
+                    f"Use os polígonos do mapa para localizar as áreas classificadas. [Cartografia do SGB]({source})")
     else:
         coverage = ("A camada do SGB está temporariamente indisponível."
                     if "Suscetibilidade a inundação" in failures else
@@ -460,6 +461,9 @@ with territory:
                         key=f"map-{code}-{zoom_to}", width="stretch", theme=None,
                         config={"scrollZoom": True, "displaylogo": False})
         map_legend(shown_streets, shown_neighborhoods, shown_flood, station, shown_waterways)
+        if shown_flood and shown_flood.get("escala"):
+            st.caption(f"Suscetibilidade a inundação · Carta municipal do SGB/IPT, 2018, escala "
+                       f"{shown_flood['escala']}. [Carta original]({shown_flood['fonte']})")
         if interpretation:
             st.markdown("**Principais cursos d’água**")
             source_title, source_url = interpretation["courses_source"]
@@ -598,9 +602,10 @@ with st.expander("Fontes e metodologia"):
         if flood and flood["features"]:
             years = sorted({str(feature["properties"]["ano"]) for feature in flood["features"]
                             if feature["properties"].get("ano")})
-            edition = f" Anos informados pelo serviço: {', '.join(years)}." if years else ""
+            edition = f" Ano da cartografia: {', '.join(years)}." if years else ""
+            source = flood.get("fonte", SGB_LAYER)
             st.markdown(f"**SGB** · Polígonos de suscetibilidade a inundação, com classes oficiais.{edition} "
-                        f"[Serviço de cartografia]({SGB_LAYER})")
+                        f"[Cartografia original]({source})")
     if waterways:
         if waterways.get("fonte") == ANA:
             st.markdown(f"**ANA** · Base Hidrográfica Ottocodificada Multiescalas, versão 6.2.4, "

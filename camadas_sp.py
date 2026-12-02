@@ -19,6 +19,8 @@ SGB_ARCHIVE = DATA / "inundacao_sp_sgb.zip"
 SGB_CATALOG = "https://www.sgb.gov.br/sao-paulo-cartografia-de-suscetibilidade"
 # O IBGE usa Luiz com Z e o cadastro da camada do SGB usa Luis com S.
 SGB_NAMES = {"SAO LUIZ DO PARAITINGA": "SAO LUIS DO PARAITINGA"}
+CANAS_CARTA = "https://rigeo.sgb.gov.br/handle/doc/21265"
+CANAS_LAYER = DATA / "canas-inundacao-sgb.geojson.gz"
 
 
 def ruas(code):
@@ -66,11 +68,29 @@ def baixar_inundacao(nome):
 
 def inundacao(nome):
     key = chave_municipio(nome)
+    if key == "CANAS" and CANAS_LAYER.exists():
+        return json.loads(gzip.decompress(CANAS_LAYER.read_bytes()))
     with ZipFile(SGB_ARCHIVE) as source:
         try:
             return json.loads(source.read(f"{SGB_NAMES.get(key, key)}.json"))
         except KeyError:
             return None
+
+
+def preparar_carta_canas(arquivo):
+    layer = "12.Suscetibilidade/SuscetibilidadeInundacao.shp"
+    frame = gpd.read_file(f"zip://{arquivo.resolve().as_posix()}!{layer}")
+    if set(frame["Municipio"].str.strip().str.upper()) != {"CANAS"} or set(frame["UF"]) != {"SP"}:
+        raise ValueError("O arquivo precisa conter a carta de Canas/SP.")
+    frame["classe"] = frame["Classe"].str.strip().replace({"Media": "Média"})
+    if set(frame["classe"]) != set(CLASSES) or frame.geometry.is_empty.any() or not frame.geometry.is_valid.all():
+        raise ValueError("Classes ou geometrias inesperadas na carta de Canas.")
+    frame["ano"] = 2018
+    result = json.loads(frame[["classe", "ano", "geometry"]].to_crs(4326).to_json(drop_id=True))
+    result.update(fonte=CANAS_CARTA, escala="1:25.000")
+    CANAS_LAYER.write_bytes(gzip.compress(json.dumps(result, ensure_ascii=False,
+                                                     separators=(",", ":")).encode("utf-8"), mtime=0))
+    print(f"{len(frame)} polígonos de inundação da carta oficial de Canas.")
 
 
 def preparar_inundacao():
@@ -114,8 +134,11 @@ if __name__ == "__main__":
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("bairros", type=Path, nargs="?")
     inputs.add_argument("--inundacao", action="store_true")
+    inputs.add_argument("--carta-canas", type=Path)
     args = parser.parse_args()
     if args.inundacao:
         preparar_inundacao()
+    elif args.carta_canas:
+        preparar_carta_canas(args.carta_canas)
     else:
         preparar_bairros(args.bairros)
