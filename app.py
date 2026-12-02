@@ -21,6 +21,7 @@ from geoclima import CEMADEN, DATA, IBGE, INMET, SGB, summarize
 from hidrografia import ANA, ANA_METADATA, HYDRO_COLOR, extract
 from municipios_sp import MALHA_SP
 from ocorrencias import ATLAS_MIDR, PERIODO_MIDR, REGISTROS_2026, consultar
+from tempo_atual import OPEN_METEO, consultar_tempo
 
 CRISTINA_IBGE = "https://www.ibge.gov.br/cidades-e-estados/mg/cristina.html"
 GEOSANJA = "https://geo.sjc.sp.gov.br/"
@@ -437,7 +438,33 @@ with territory:
             st.metric("Área do município · 2025", f"{city['area']} km²")
             st.markdown(f"[Malha Municipal do IBGE · São Paulo]({MALHA_SP})")
 
+@st.cache_data(ttl=1200, max_entries=128, show_spinner=False)
+def load_current_weather(latitude, longitude):
+    return consultar_tempo(latitude, longitude)
+
+
+@st.fragment(run_every="20m")
+def show_current_weather(latitude, longitude, municipality, urban_point):
+    with st.container(border=True):
+        st.subheader("Tempo agora")
+        st.caption(municipality)
+        try:
+            reference, condition, readings = load_current_weather(latitude, longitude)
+        except (OSError, ValueError, KeyError, TypeError):
+            st.info("Tempo atual temporariamente indisponível.")
+            return
+        st.markdown(f"**{condition}**")
+        for values in (readings[:2], readings[2:]):
+            for column, (label, value, unit) in zip(st.columns(2), values):
+                column.metric(label, f"{br(value)} {unit}" if value is not None else "—")
+        point = "na área urbana" if urban_point else "no ponto de referência do município"
+        st.caption(f"{reference:%d/%m/%Y às %H:%M} · horário de Brasília. "
+                   f"Estimativa de modelo para um ponto {point}. [Open-Meteo]({OPEN_METEO})")
+
+
 with analysis:
+    latitude, longitude, _ = urban_view or city["center"]
+    show_current_weather(round(latitude, 4), round(longitude, 4), selected, bool(urban_view))
     with st.container(border=True):
         show_events(records, code, event_interval, bool(official_events))
     with st.container(border=True):
