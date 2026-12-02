@@ -15,8 +15,8 @@ ANA_METADATA = "https://metadados.snirh.gov.br/geonetwork/srv/por/catalog.search
 HYDRO_COLOR = "#087e9b"
 
 
-def query(**parameters):
-    with urlopen(f"{ANA}/query?{urlencode(parameters)}", timeout=45) as response:
+def query(timeout=45, **parameters):
+    with urlopen(f"{ANA}/query?{urlencode(parameters)}", timeout=timeout) as response:
         result = json.load(response)
     if "error" in result or result.get("exceededTransferLimit"):
         raise ValueError(f"Resposta incompleta da ANA: {result.get('error', 'limite de transferência')}")
@@ -34,19 +34,35 @@ def line_parts(geometry):
 
 def prepare(code, boundary_filename):
     boundary = json.loads((DATA / boundary_filename).read_text(encoding="utf-8"))
+    content = extract(boundary)
+    if not content["features"]:
+        raise ValueError(f"A consulta não retornou trechos de drenagem para {code}.")
+    target = DATA / f"{code}-rios.geojson.gz"
+    temporary = target.with_suffix(".tmp")
+    temporary.write_bytes(gzip.compress(json.dumps(content, ensure_ascii=False,
+                                                   separators=(",", ":")).encode("utf-8"), mtime=0))
+    temporary.replace(target)
+    print(f"{code}: {len(content['features'])} trechos da ANA recortados. Versões: {content['versoes']}.")
+
+
+def extract(boundary, *, statewide=False):
     polygon = unary_union([shape(feature["geometry"]) for feature in boundary["features"]])
     envelope = ",".join(map(str, polygon.bounds))
+    where = "(nooriginal IS NOT NULL AND nooriginal <> '') OR nuareamont >= 5" if statewide else "1=1"
+    timeout = 12 if statewide else 45
     ids = query(geometry=envelope, geometryType="esriGeometryEnvelope",
-                spatialRel="esriSpatialRelIntersects", inSR=4326, returnIdsOnly="true", f="json")
+                spatialRel="esriSpatialRelIntersects", inSR=4326, returnIdsOnly="true", f="json",
+                where=where, timeout=timeout)
     ids = sorted(set(ids["objectIds"] or []))
     features = []
     versions = set()
-    for offset in range(0, len(ids), 250):
-        batch = ids[offset:offset + 250]
-        result = query(objectIds=",".join(map(str, batch)), outFields="noriocomp,nooriginal,dsversao",
-                       outSR=4326, geometryPrecision=6, f="geojson")
+    batch_size = 750 if statewide else 250
+    for offset in range(0, len(ids), batch_size):
+        batch = ids[offset:offset + batch_size]
+        result = query(objectIds=",".join(map(str, batch)), outFields="noriocomp,nooriginal,dsversao,nuareamont",
+                       outSR=4326, geometryPrecision=6, f="geojson", timeout=timeout)
         if len(result["features"]) != len(batch):
-            raise ValueError(f"A ANA não devolveu todos os trechos solicitados para {code}.")
+            raise ValueError("A ANA não devolveu todos os trechos solicitados.")
         for feature in result["features"]:
             if not feature["geometry"]:
                 continue
@@ -56,17 +72,10 @@ def prepare(code, boundary_filename):
             if props.get("DSVERSAO"):
                 versions.add(props["DSVERSAO"])
             features.extend({"type": "Feature", "geometry": mapping(line),
-                             "properties": {"nome": name}} for line in lines)
-    if not features:
-        raise ValueError(f"A consulta não retornou trechos de drenagem para {code}.")
-    target = DATA / f"{code}-rios.geojson.gz"
-    content = {"type": "FeatureCollection", "features": features, "fonte": ANA,
-               "versoes": sorted(versions)}
-    temporary = target.with_suffix(".tmp")
-    temporary.write_bytes(gzip.compress(json.dumps(content, ensure_ascii=False,
-                                                   separators=(",", ":")).encode("utf-8"), mtime=0))
-    temporary.replace(target)
-    print(f"{code}: {len(features)} trechos da ANA recortados. Versões: {sorted(versions)}.")
+                             "properties": {"nome": name, "area_montante": props.get("NUAREAMONT")}}
+                            for line in lines)
+    return {"type": "FeatureCollection", "features": features, "fonte": ANA,
+            "versoes": sorted(versions)}
 
 
 if __name__ == "__main__":

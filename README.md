@@ -19,9 +19,17 @@ mais recente do recorte. Para experimentar, selecione **Cristina** em
 
 O seletor inclui os 645 municípios de São Paulo, além de Cristina (MG).
 Os mapas estaduais usam limites simplificados e áreas oficiais de 2025.
-As camadas detalhadas e análises locais ficam disponíveis nos perfis do piloto.
+Os mapas paulistas têm enquadramento municipal e urbano (maior área urbanizada
+do IBGE em 2022), faces de logradouros de 2022, bairros onde há polígonos do
+IBGE e consultas por município à ANA e ao SGB. O recorte estadual da ANA inclui
+trechos com nome próprio ou área de contribuição a montante de pelo menos
+5 km². A cobertura cartográfica depende da fonte. As análises locais dos
+episódios ficam nos perfis do piloto.
 Para refazer a malha paulista, baixe o ZIP do IBGE e execute
 `.\.venv\Scripts\python.exe municipios_sp.py data/raw/SP_Municipios_2025.zip`.
+Para refazer as demais camadas locais, execute `area_urbana_sp.py` com o ZIP
+de áreas urbanizadas, `ruas_sp.py` com o ZIP estadual de faces de logradouro
+e `camadas_sp.py` com a malha estadual de bairros.
 
 O histórico reúne registros de São Paulo e de Cristina na edição 1991–2025 do
 [Atlas Digital do MIDR](https://atlasdigital.mdr.gov.br/paginas/downloads.xhtml)

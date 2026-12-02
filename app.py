@@ -1,19 +1,23 @@
 """GeoClima · Atlas de análise climática e territorial."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 import gzip
 import json
 from zoneinfo import ZoneInfo
+from urllib.error import URLError
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
 from analise_inundacoes import ANALYSES, DECRETO_CRISTINA, DECRETO_CRISTINA_NOV, DECRETO_SJC, PMRR_SJC
+from area_urbana_sp import AREAS_URBANAS
+from camadas_sp import inundacao, ruas
 from dados_atlas import CLASSES, HOURS, SGB_LAYER
 from cartografia import BAIRROS_IBGE, RUAS_IBGE
 from geoclima import CEMADEN, DATA, IBGE, INMET, SGB, summarize
-from hidrografia import ANA, ANA_METADATA, HYDRO_COLOR
+from hidrografia import ANA, ANA_METADATA, HYDRO_COLOR, extract
 from municipios_sp import MALHA_SP
 from ocorrencias import ATLAS_MIDR, PERIODO_MIDR, REGISTROS_2026, consultar
 
@@ -66,6 +70,33 @@ def load_snapshot(path, modified_at):
 def load_asset(filename):
     path = DATA / filename
     return load_snapshot(path, path.stat().st_mtime_ns) if path.exists() else None
+
+
+@st.cache_data(ttl=900, max_entries=32, show_spinner="Carregando as camadas oficiais do mapa…")
+def load_state_layers(code, name, boundary):
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        tasks = {
+            "Rios e córregos": executor.submit(extract, boundary, statewide=True),
+            "Suscetibilidade a inundação": executor.submit(inundacao, name),
+        }
+        layers, failures = {"Ruas": ruas(code)}, []
+        for label, task in tasks.items():
+            try:
+                layers[label] = task.result()
+            except (OSError, URLError, ValueError, KeyError):
+                layers[label] = None
+                failures.append(label)
+    return layers, failures
+
+
+def named_waterways(waterways):
+    ranks = {}
+    for feature in (waterways or {}).get("features", []):
+        props = feature["properties"]
+        name = props.get("nome")
+        if name:
+            ranks[name] = max(ranks.get(name, 0), props.get("area_montante") or 0)
+    return sorted(ranks, key=lambda name: (-ranks[name], name.casefold()))
 
 
 def map_figure(boundary, station, flood, streets, neighborhoods, waterways, highlighted, viewport):
@@ -293,6 +324,15 @@ streets = load_asset(f"{code}-ruas.geojson.gz")
 neighborhoods = load_asset(f"{code}-bairros.geojson.gz")
 waterways = load_asset(f"{code}-rios.geojson.gz")
 interpretation = ANALYSES.get(code)
+state_layer_failures = []
+if not interpretation and boundary:
+    state_layers, state_layer_failures = load_state_layers(code, selected.removesuffix(" · SP"), boundary)
+    streets = state_layers["Ruas"]
+    waterways = state_layers["Rios e córregos"]
+    flood = state_layers["Suscetibilidade a inundação"]
+    neighborhoods = (load_asset("bairros_sp.json.gz") or {}).get(code)
+urban_centers = load_asset("sedes_sp.json") or {}
+urban_view = city.get("urban") or urban_centers.get(code)
 station = dataset.get("estacao")
 
 territory, analysis = st.columns([1.13, 1], gap="medium")
@@ -300,7 +340,7 @@ with territory:
     with st.container(border=True):
         st.subheader("Mapa do território")
         zoom_to = "Município inteiro"
-        if "urban" in city:
+        if urban_view:
             zoom_to = st.radio("Enquadramento", ["Área urbana", "Município inteiro"],
                                horizontal=True, key=f"view-{code}")
         city_layers = {"Ruas": streets, "Bairros": neighborhoods, "Rios e córregos": waterways,
@@ -324,7 +364,7 @@ with territory:
                 highlighted = {"type": "FeatureCollection", "features": [
                     feature for feature in waterways["features"] if feature["properties"]["nome"] == course
                 ]}
-        viewport = city["urban" if zoom_to == "Área urbana" else "center"]
+        viewport = urban_view if zoom_to == "Área urbana" else city["center"]
         st.plotly_chart(map_figure(boundary, station, shown_flood, shown_streets, shown_neighborhoods,
                                    shown_waterways, highlighted, viewport),
                         key=f"map-{code}-{zoom_to}", width="stretch", theme=None,
@@ -337,7 +377,23 @@ with territory:
             st.caption("Cartografia de referência · IBGE. Faces de ruas e bairros do Censo 2022, onde disponíveis.")
         else:
             st.caption("Limite municipal simplificado · Malha Municipal Digital do IBGE, 2025.")
-        if interpretation and "Bairros" not in available:
+            if urban_view:
+                st.caption(f"Área urbana · enquadramento da maior área urbanizada mapeada no município. [IBGE, 2022]({AREAS_URBANAS})")
+            if streets:
+                st.caption("Ruas · faces de logradouros do Censo 2022, com cobertura variável.")
+            names = named_waterways(waterways)
+            st.markdown("**Principais cursos d’água**")
+            if names:
+                st.markdown(f"{', '.join(names[:8])}. [Cartografia da ANA]({ANA})")
+            elif "Rios e córregos" not in state_layer_failures:
+                st.caption("O recorte consultado não retornou cursos d’água com nome.")
+            if state_layer_failures:
+                st.info(f"Consulta temporariamente indisponível: {', '.join(state_layer_failures)}.")
+            if "Suscetibilidade a inundação" not in state_layer_failures and not (flood or {}).get("features"):
+                st.caption("O serviço do SGB não retornou polígonos de suscetibilidade para este município.")
+            if not (streets or {}).get("features"):
+                st.caption("A base de faces de logradouros não retornou ruas para este município.")
+        if "Bairros" not in available:
             if is_sjc:
                 st.caption(f"Divisas de bairro indisponíveis na malha consultada do IBGE. [Portal GeoSanja]({GEOSANJA})")
             else:
@@ -422,13 +478,22 @@ with st.expander("Fontes e metodologia"):
                     f"[Logradouros]({RUAS_IBGE}) · [Bairros]({BAIRROS_IBGE})")
     else:
         st.markdown(f"**IBGE** · Limite municipal simplificado e área territorial da Malha Municipal "
-                    f"Digital de 2025. [Dados territoriais]({MALHA_SP})")
+                    f"Digital de 2025. [Dados territoriais]({MALHA_SP}) · [Logradouros do Censo 2022]({RUAS_IBGE}) "
+                    f"· [Malha de bairros]({BAIRROS_IBGE})")
+        if flood and flood["features"]:
+            years = sorted({str(feature["properties"]["ano"]) for feature in flood["features"]
+                            if feature["properties"].get("ano")})
+            edition = f" Anos informados pelo serviço: {', '.join(years)}." if years else ""
+            st.markdown(f"**SGB** · Polígonos de suscetibilidade a inundação, com classes oficiais.{edition} "
+                        f"[Serviço de cartografia]({SGB_LAYER})")
     if waterways:
         if waterways.get("fonte") == ANA:
             st.markdown(f"**ANA** · Base Hidrográfica Ottocodificada Multiescalas, versão 6.2.4, "
                         f"recortada pelo limite municipal do IBGE. O serviço identifica os trechos com "
                         f"versão de 11/10/2022 e a nota técnica da ANA documenta a BHO 6 em 2024. "
                         f"[Metadados]({ANA_METADATA}) · [Serviço hidrográfico]({ANA})")
+            if not interpretation:
+                st.caption("O recorte estadual mostra trechos com nome próprio ou área de contribuição a montante de pelo menos 5 km².")
         else:
             st.markdown(f"**ANA** · BHO 2017, escala 1:50.000, recortada pelo limite municipal "
                         f"do IBGE. [Serviço hidrográfico]({waterways['fonte']})")
