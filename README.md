@@ -60,6 +60,14 @@ py -m venv .venv
 
 ## Preparar os dados
 
+O GitHub Actions consulta o Cemaden a cada 20 minutos e arquiva a leitura mais
+recente de cada estação paulista por data UTC na branch `dados-clima`. O
+Streamlit lê o arquivo público usando cache de até 20 minutos. Para um intervalo,
+o gráfico usa o último dia com registros disponíveis no município. A rotina
+preserva dias anteriores e só registra mudanças. As janelas do Cemaden são
+acumulados móveis e têm horários de fim próprios por estação. Uma execução
+agendada pode atrasar e as estações podem passar intervalos sem transmitir.
+
 As ruas são as faces de logradouros do Censo 2022 do IBGE. Os recortes locais
 vêm compactados na pasta `data/`. Para reproduzir a extração, salve os ZIPs
 estaduais com os nomes `SP-ruas.zip` e `MG-ruas.zip` e execute

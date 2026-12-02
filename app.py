@@ -13,6 +13,7 @@ import streamlit as st
 
 from analise_inundacoes import ANALYSES, DECRETO_CRISTINA, DECRETO_CRISTINA_NOV, DECRETO_SJC, PMRR_SJC
 from area_urbana_sp import AREAS_URBANAS
+from atualizar_chuva import RAW_DATA, ler_json
 from camadas_sp import inundacao, ruas
 from dados_atlas import CLASSES, HOURS, SGB_LAYER
 from cartografia import BAIRROS_IBGE, RUAS_IBGE
@@ -70,6 +71,32 @@ def load_snapshot(path, modified_at):
 def load_asset(filename):
     path = DATA / filename
     return load_snapshot(path, path.stat().st_mtime_ns) if path.exists() else None
+
+
+@st.cache_data(ttl=1200, max_entries=24, show_spinner=False)
+def load_rain_archive(filename):
+    try:
+        return ler_json(f"{RAW_DATA}/cemaden/{filename}.json", timeout=5)
+    except (OSError, ValueError):
+        return {}
+
+
+def select_rain_capture(code, interval, original):
+    if not interval:
+        return None
+    start, end = (day.isoformat() for day in interval)
+    days = load_rain_archive("indice").get(code, []) if code.startswith("35") and end >= "2026-12-01" else []
+    original_day = original["data_utc"] if original else ""
+    for day in sorted({*days, original_day}, reverse=True):
+        if not start <= day <= end:
+            continue
+        if day in days:
+            records = load_rain_archive(day).get(code)
+            if records:
+                return {"data_utc": day, "leituras": records}
+        if day == original_day:
+            return original
+    return None
 
 
 @st.cache_data(ttl=900, max_entries=32, show_spinner="Carregando as camadas oficiais do mapa…")
@@ -243,7 +270,7 @@ def show_cemaden(capture):
             margin=dict(l=4, r=16, t=8, b=46), paper_bgcolor="#f8fbf9", plot_bgcolor="#f8fbf9",
         )
         st.plotly_chart(figure, width="stretch", theme=None, config={"displaylogo": False})
-    st.caption("Recorte fixo. Cada janela termina no horário publicado para a estação. "
+    st.caption("Última leitura arquivada de cada estação no dia exibido. Cada janela termina no seu horário em UTC. "
                "Registros ausentes aparecem em branco na tabela.")
     with st.expander("Leituras e horários por estação"):
         st.dataframe(data.sort_values("Estação"), hide_index=True)
@@ -313,7 +340,8 @@ with date_control:
     st.caption("Escolha um dia ou duas datas para consultar um intervalo.")
 dataset = (load_asset("observatorio.json") or {}) if is_sjc else {}
 atlas = (load_asset("atlas_oficial.json") or {}) if is_sjc else {}
-capture = atlas.get("cemaden")
+original_capture = atlas.get("cemaden")
+capture = select_rain_capture(code, event_interval, original_capture)
 if capture:
     captured_day = date.fromisoformat(capture["data_utc"])
 flood = atlas.get("sgb", {}).get("geometria")
@@ -422,8 +450,6 @@ with analysis:
         elif not dataset:
             if not capture_matches:
                 st.info("Não há dados de chuva por estação para esta seleção nas séries carregadas.")
-                if capture:
-                    st.caption(f"O recorte local disponível no Cemaden é de {captured_day:%d/%m/%Y}.")
         else:
             label = f"{station['nome'].title()} ({station['codigo']}) · INMET"
             st.markdown(f"**{label}**")
@@ -468,6 +494,9 @@ with analysis:
             st.caption(interpretation["limit"])
 
 with st.expander("Fontes e metodologia"):
+    st.markdown(f"**Cemaden** · Acumulados brutos de pluviômetros publicados em UTC. O painel mostra "
+                f"a última leitura arquivada de cada estação no dia, com atualização prevista a cada "
+                f"20 minutos para estações paulistas disponíveis. [Mapa Interativo]({CEMADEN})")
     st.markdown(f"**MIDR / S2iD** · Histórico municipal consolidado de 1991 a 2025, filtrado pela data "
                 f"do evento. Documentos oficiais selecionados complementam o ano de 2026. "
                 f"[Base pública do Atlas Digital]({ATLAS_MIDR})")
@@ -500,7 +529,6 @@ with st.expander("Fontes e metodologia"):
     if is_sjc:
         st.markdown(f"""
 - **INMET** · Precipitação horária observada em estação automática. Os arquivos anuais contêm dados brutos. Um total diário exige 24 horas válidas e um total mensal exige todos os dias do calendário. O zero medido é preservado e lacunas permanecem ausentes. [Dados históricos oficiais]({INMET})
-- **Cemaden** · Acumulados brutos de pluviômetros de São José dos Campos, publicados em UTC. O painel guarda um recorte fixo da consulta pública, com uma janela por estação. A exportação mensal de séries completas exige confirmação manual. [Mapa Interativo]({CEMADEN})
 - **SGB/CPRM** · Camada vetorial de suscetibilidade a inundação com ano 2019 no atributo do serviço. Geometria simplificada na consulta para visualização. Classes oficiais para análise territorial em escala de planejamento. [Camada oficial]({SGB_LAYER}) · [Carta municipal de 2015]({SGB})
 - **Prefeitura e IPT** · O PMRR (relatório de 2025, aprovado em março de 2026) embasa a análise de inundações. O mapa exibe a camada de suscetibilidade do SGB de 2019. [Relatório técnico]({PMRR_SJC}) · [Decreto de aprovação]({DECRETO_SJC})
 """)

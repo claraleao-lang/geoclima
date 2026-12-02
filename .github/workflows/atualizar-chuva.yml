@@ -1,0 +1,44 @@
+name: Atualizar observações de chuva
+
+on:
+  schedule:
+    - cron: "7,27,47 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - atualizar_chuva.py
+      - .github/workflows/atualizar-chuva.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: chuva-cemaden
+  cancel-in-progress: false
+
+jobs:
+  importar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Atualizar arquivo de observações
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/dados-clima"
+          if git ls-remote --exit-code origin refs/heads/dados-clima; then
+            git fetch --depth=1 origin refs/heads/dados-clima
+            git worktree add --detach "$archive" FETCH_HEAD
+          else
+            status=$?
+            [[ "$status" == 2 ]] || exit "$status"
+            git worktree add --detach "$archive" HEAD
+            git -C "$archive" switch --orphan dados-clima
+          fi
+          python3 atualizar_chuva.py --saida "$archive/cemaden"
+          git -C "$archive" add -- cemaden
+          if ! git -C "$archive" diff --cached --quiet; then
+            git -C "$archive" -c user.name=github-actions\[bot\] -c user.email=41898282+github-actions\[bot\]@users.noreply.github.com commit -m "Atualiza observações do Cemaden"
+            git -C "$archive" push origin HEAD:refs/heads/dados-clima
+          fi
