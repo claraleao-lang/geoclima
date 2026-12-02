@@ -14,7 +14,7 @@ import streamlit as st
 from analise_inundacoes import ANALYSES, DECRETO_CRISTINA, DECRETO_CRISTINA_NOV, DECRETO_SJC, PMRR_SJC
 from area_urbana_sp import AREAS_URBANAS
 from atualizar_chuva import RAW_DATA, ler_json
-from camadas_sp import inundacao, ruas
+from camadas_sp import SGB_CATALOG, inundacao, ruas
 from dados_atlas import CLASSES, HOURS, SGB_LAYER
 from cartografia import BAIRROS_IBGE, RUAS_IBGE
 from geoclima import CEMADEN, DATA, IBGE, INMET, SGB, summarize
@@ -450,7 +450,9 @@ with territory:
             if state_layer_failures:
                 st.info(f"Consulta temporariamente indisponível: {', '.join(state_layer_failures)}.")
             if "Suscetibilidade a inundação" not in state_layer_failures and not (flood or {}).get("features"):
-                st.caption("O serviço do SGB não retornou polígonos de suscetibilidade para este município.")
+                st.caption("Sem polígonos para este município na camada integrada. "
+                           "Essa lacuna não indica ausência de suscetibilidade. "
+                           f"[Consultar cartas do SGB]({SGB_CATALOG})")
             if not (streets or {}).get("features"):
                 st.caption("A base de faces de logradouros não retornou ruas para este município.")
         if "Bairros" not in available:

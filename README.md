@@ -130,6 +130,9 @@ permanece uma observação válida. Um ano isolado caracteriza o recorte observa
 - `app.py` contém o mapa, o painel do observatório e as fontes.
 - `geoclima.py` baixa e valida os insumos, prepara o arquivo local e calcula agregações.
 - `dados_atlas.py` prepara o recorte do Cemaden e a camada oficial do SGB.
+- `python camadas_sp.py --inundacao` atualiza `data/inundacao_sp_sgb.zip` com os
+  polígonos paulistas do serviço oficial do SGB. O mapa consulta a cópia local
+  por município e exibe as classes oficiais, com geometria simplificada.
 - `data/` guarda a malha e a série preparada. `data/raw/` aceita arquivos originais.
 
 ## Próximas sessões, 3–5 horas por semana
