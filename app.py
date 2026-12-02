@@ -127,7 +127,12 @@ def named_waterways(waterways):
     return sorted(ranks, key=lambda name: (-ranks[name], name.casefold()))
 
 
-def map_figure(boundary, station, flood, streets, neighborhoods, waterways, highlighted, viewport):
+HYDRO_EVENTS_LAYER = "Registros de alagamento, inundação e enxurrada"
+HYDRO_EVENTS_COLOR = "#a84b13"
+
+
+def map_figure(boundary, station, flood, streets, neighborhoods, waterways, highlighted, viewport,
+               hydro_event_count=0):
     figure = go.Figure()
     if boundary:
         for feature in boundary["features"]:
@@ -143,7 +148,9 @@ def map_figure(boundary, station, flood, streets, neighborhoods, waterways, high
                     latitude.extend([*ys, None])
             figure.add_trace(go.Scattermap(
                 lon=longitude, lat=latitude, mode="lines", fill="toself",
-                fillcolor="rgba(60,147,126,.08)", line=dict(color="#287763", width=2),
+                fillcolor="rgba(60,147,126,.08)",
+                line=dict(color=HYDRO_EVENTS_COLOR if hydro_event_count else "#287763",
+                          width=3 if hydro_event_count else 2),
                 name="Limite municipal · IBGE", hoverinfo="skip",
             ))
     if flood:
@@ -192,8 +199,9 @@ def map_figure(boundary, station, flood, streets, neighborhoods, waterways, high
     return figure
 
 
-def map_legend(streets, neighborhoods, flood, station, waterways):
-    items = [("Limite municipal", "#287763", True)]
+def map_legend(streets, neighborhoods, flood, station, waterways, hydro_event_count=0):
+    items = [("Limite municipal · com ocorrências no período", HYDRO_EVENTS_COLOR, True)] if hydro_event_count else [
+        ("Limite municipal", "#287763", True)]
     if streets:
         items.append(("Ruas · faces de quadra", "#717d85", True))
     if neighborhoods:
@@ -342,6 +350,7 @@ records = sorted((item for item in [*((official_events or {}).get("ocorrencias",
                   if item["municipio"] == code), key=lambda item: item["inicio"], reverse=True)
 today = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
 last_documented = records[0] if records else None
+hydro_records = [item for item in records if item["tipo"].casefold().startswith(("alaga", "inunda", "enxurr"))]
 default_day = date.fromisoformat(last_documented["inicio"]) if last_documented else today
 with date_control:
     dates = st.date_input("Data da pesquisa", value=(default_day, default_day),
@@ -349,6 +358,7 @@ with date_control:
                           format="DD/MM/YYYY", key=f"event-dates-{code}")
     event_interval = (dates[0], dates[-1]) if dates else None
     st.caption("Escolha um dia ou duas datas para consultar um intervalo.")
+hydro_period = consultar(hydro_records, code, *event_interval) if event_interval else []
 dataset = (load_asset("observatorio.json") or {}) if is_sjc else {}
 atlas = (load_asset("atlas_oficial.json") or {}) if is_sjc else {}
 original_capture = atlas.get("cemaden")
@@ -385,7 +395,11 @@ with territory:
         city_layers = {"Ruas": streets, "Bairros": neighborhoods, "Rios e córregos": waterways,
                        "Suscetibilidade a inundação": flood}
         available = [name for name, layer in city_layers.items() if layer and layer.get("features")]
-        visible = st.multiselect("Camadas do mapa", available, default=available, key=f"layers-{code}") if available else []
+        visible = st.multiselect("Camadas do mapa", [*available, HYDRO_EVENTS_LAYER],
+                                 default=[*available, HYDRO_EVENTS_LAYER], key=f"map-layers-{code}",
+                                 placeholder="Selecione as camadas")
+        show_hydro_records = HYDRO_EVENTS_LAYER in visible
+        hydro_event_count = len(hydro_period) if show_hydro_records and boundary else 0
         shown_streets = streets if "Ruas" in visible else None
         shown_neighborhoods = neighborhoods if "Bairros" in visible else None
         shown_flood = flood if "Suscetibilidade a inundação" in visible else None
@@ -405,10 +419,17 @@ with territory:
                 ]}
         viewport = urban_view if zoom_to == "Área urbana" else city["center"]
         st.plotly_chart(map_figure(boundary, station, shown_flood, shown_streets, shown_neighborhoods,
-                                   shown_waterways, highlighted, viewport),
+                                   shown_waterways, highlighted, viewport, hydro_event_count),
                         key=f"map-{code}-{zoom_to}", width="stretch", theme=None,
                         config={"scrollZoom": True, "displaylogo": False})
-        map_legend(shown_streets, shown_neighborhoods, shown_flood, station, shown_waterways)
+        map_legend(shown_streets, shown_neighborhoods, shown_flood, station, shown_waterways, hydro_event_count)
+        if show_hydro_records:
+            if event_interval:
+                st.caption(f"Registros de alagamento, inundação e enxurrada · {len(hydro_period)} no período "
+                           f"selecionado e {len(hydro_records)} no catálogo do município.")
+            else:
+                st.caption("Selecione datas no calendário para consultar os registros no mapa.")
+            st.caption("O destaque usa o limite municipal. Consulte Acontecimentos registrados para ver as fontes e datas.")
         if interpretation:
             st.markdown("**Principais cursos d’água**")
             source_title, source_url = interpretation["courses_source"]
