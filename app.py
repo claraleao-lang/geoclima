@@ -317,6 +317,16 @@ def show_events(records, code, interval, has_midr):
     else:
         st.caption("Os documentos municipais e estaduais selecionados estão disponíveis. A base consolidada do MIDR ainda não foi carregada.")
 
+    if records:
+        with st.expander(f"Histórico do município · {len(records)} registros"):
+            st.caption("Use as datas abaixo no calendário para abrir os detalhes de um registro.")
+            history = [{"Data": period_text(date.fromisoformat(event["inicio"]), date.fromisoformat(event["fim"])),
+                        "Ocorrência": event["tipo"], "Fonte": event["url"]} for event in records]
+            st.dataframe(history, hide_index=True, width="stretch",
+                         column_config={"Fonte": st.column_config.LinkColumn("Fonte", display_text="Consultar")})
+    elif has_midr:
+        st.caption("O catálogo integrado não tem registros para este município em nenhuma data disponível.")
+
 
 state_cities = load_asset("municipios_sp_2025.json.gz") or {}
 cities = dict(sorted((state_cities | PILOT_CITIES).items()))
@@ -328,10 +338,10 @@ city = cities[selected]
 code = city["code"]
 is_sjc = code == "3549904"
 official_events = load_asset("ocorrencias_midr.json")
-records = sorted([*((official_events or {}).get("ocorrencias", [])), *REGISTROS_2026],
-                 key=lambda item: item["inicio"], reverse=True)
+records = sorted((item for item in [*((official_events or {}).get("ocorrencias", [])), *REGISTROS_2026]
+                  if item["municipio"] == code), key=lambda item: item["inicio"], reverse=True)
 today = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
-last_documented = next((item for item in records if item["municipio"] == code), None)
+last_documented = records[0] if records else None
 default_day = date.fromisoformat(last_documented["inicio"]) if last_documented else today
 with date_control:
     dates = st.date_input("Data da pesquisa", value=(default_day, default_day),
