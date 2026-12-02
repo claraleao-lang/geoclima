@@ -11,8 +11,8 @@ fica salva no projeto e é exibida conforme o município selecionado.
 
 ## Consultar acontecimentos
 
-Selecione o município e uma data no calendário. Ative **Pesquisar por período**
-para consultar um intervalo inclusivo. Os acontecimentos aparecem abaixo dos
+Selecione o município e use **Data da pesquisa**. Escolha um dia ou marque
+duas datas no mesmo calendário para consultar um intervalo inclusivo. Os acontecimentos aparecem abaixo dos
 filtros, com a data, a tipologia e a fonte. A consulta abre no registro municipal
 mais recente do recorte. Para experimentar, selecione **Cristina** em
 **24/11/2026** ou **São José dos Campos** em **27/01/2026**.

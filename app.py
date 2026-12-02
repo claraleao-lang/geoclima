@@ -226,7 +226,7 @@ def period_text(start, end):
 def show_events(records, code, interval, has_midr):
     st.subheader("Acontecimentos registrados")
     if interval is None:
-        st.info("Selecione a data final para consultar o período.")
+        st.info("Selecione uma data no calendário para consultar as ocorrências.")
         return
     start, end = interval
     events = consultar(records, code, start, end)
@@ -270,33 +270,17 @@ records = sorted([*((official_events or {}).get("ocorrencias", [])), *REGISTROS_
 last_documented = next(item for item in records if item["municipio"] == code)
 default_day = date.fromisoformat(last_documented["inicio"])
 today = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
-day_key = f"event-day-{code}"
-range_key = f"event-range-{code}"
 with date_control:
-    use_range = st.toggle("Pesquisar por período", key=f"event-range-mode-{code}")
-    if use_range:
-        start_day = st.session_state.get(day_key, default_day) or default_day
-        dates = st.date_input("Período da pesquisa", value=(start_day, start_day),
-                              min_value=date(PERIODO_MIDR[0], 1, 1), max_value=max(today, default_day),
-                              format="DD/MM/YYYY", key=range_key)
-        event_interval = tuple(dates) if len(dates) == 2 else None
-    else:
-        day = st.date_input("Data da pesquisa", value=default_day,
-                            min_value=date(PERIODO_MIDR[0], 1, 1), max_value=max(today, default_day),
-                            format="DD/MM/YYYY", key=day_key)
-        event_interval = (day, day) if day else None
+    dates = st.date_input("Data da pesquisa", value=(default_day, default_day),
+                          min_value=date(PERIODO_MIDR[0], 1, 1), max_value=max(today, default_day),
+                          format="DD/MM/YYYY", key=f"event-dates-{code}")
+    event_interval = (dates[0], dates[-1]) if dates else None
+    st.caption("Escolha um dia ou duas datas para consultar um intervalo.")
 dataset = (load_asset("observatorio.json") or {}) if is_sjc else {}
 atlas = (load_asset("atlas_oficial.json") or {}) if is_sjc else {}
 capture = atlas.get("cemaden")
 if capture:
     captured_day = date.fromisoformat(capture["data_utc"])
-    if captured_day <= max(today, default_day):
-        def select_rain_day():
-            st.session_state[f"event-range-mode-{code}"] = False
-            st.session_state[day_key] = captured_day
-
-        with location_control:
-            st.button(f"Ver chuvas de {captured_day:%d/%m/%Y}", on_click=select_rain_day)
 flood = atlas.get("sgb", {}).get("geometria")
 boundary = dataset.get("limite") or load_asset(city["boundary"])
 streets = load_asset(f"{code}-ruas.geojson.gz")
@@ -324,7 +308,10 @@ with territory:
             named = sorted({feature["properties"]["nome"] for feature in waterways["features"]
                             if feature["properties"]["nome"]})
             course = st.selectbox("Destacar curso d’água", named, index=None,
-                                  placeholder="Selecione na lista da ANA", key=f"river-{code}")
+                                  placeholder="Selecione um rio ou córrego", key=f"river-{code}",
+                                  help="Cursos d’água com nome na base hidrográfica da Agência Nacional "
+                                       "de Águas e Saneamento Básico (ANA) que cruzam o município "
+                                       "ou passam pelo seu limite. A seleção destaca o traçado no mapa.")
             if course:
                 highlighted = {"type": "FeatureCollection", "features": [
                     feature for feature in waterways["features"] if feature["properties"]["nome"] == course
@@ -360,7 +347,7 @@ with analysis:
         if capture_matches:
             show_cemaden(capture)
         if not event_interval:
-            st.info("Selecione o período completo para consultar a chuva.")
+            st.info("Selecione uma data no calendário para consultar a chuva.")
         elif not dataset:
             if not capture_matches:
                 st.info("Não há dados de chuva por estação para esta seleção nas séries carregadas.")
