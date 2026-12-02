@@ -1,5 +1,6 @@
 """GeoClima · Atlas de análise climática e territorial."""
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 import gzip
@@ -127,12 +128,54 @@ def named_waterways(waterways):
     return sorted(ranks, key=lambda name: (-ranks[name], name.casefold()))
 
 
-HYDRO_EVENTS_LAYER = "Registros de alagamento, inundação e enxurrada"
-HYDRO_EVENTS_COLOR = "#a84b13"
+def show_flood_analysis(municipality, interpretation, flood, waterways, records, has_midr, failures):
+    st.subheader("Por que a área pode inundar?")
+    st.caption(f"{municipality} · Síntese elaborada com IA a partir das fontes oficiais indicadas.")
+    if interpretation:
+        for title, description in interpretation["findings"]:
+            st.markdown(f"**{title}.** {description}")
+        st.caption(interpretation["limit"])
+        return
+
+    features = (flood or {}).get("features", [])
+    if features:
+        classes = ", ".join(label.lower() for label in CLASSES
+                            if any(feature["properties"]["classe"] == label for feature in features))
+        st.markdown(f"**Terrenos suscetíveis.** A carta integrada identifica áreas de suscetibilidade {classes}. "
+                    "Em áreas baixas junto aos cursos d’água, a cheia pode se espalhar além do leito. "
+                    f"Use os polígonos do mapa para localizar as áreas classificadas. [Cartografia do SGB]({SGB_LAYER})")
+    else:
+        coverage = ("A camada do SGB está temporariamente indisponível."
+                    if "Suscetibilidade a inundação" in failures else
+                    "A camada integrada do SGB não tem polígonos para este município.")
+        st.markdown(f"**Locais suscetíveis.** {coverage} A identificação das áreas requer cartografia local. "
+                    f"[Catálogo de cartas do SGB]({SGB_CATALOG})")
+
+    courses = named_waterways(waterways)[:3]
+    if courses:
+        st.markdown(f"**Cursos d’água no recorte municipal.** A ANA mapeia {', '.join(courses)}. "
+                    "Se a vazão de um curso superar a capacidade do leito, a água pode atingir terrenos vizinhos. "
+                    f"A hidrografia mostra o traçado dos rios e córregos. [Base da ANA]({ANA})")
+
+    kinds = {"alaga": "alagamento", "inunda": "inundação", "enxurr": "enxurrada"}
+    counts = Counter(kinds[prefix] for record in records for prefix in kinds
+                     if record["tipo"].casefold().startswith(prefix))
+    if counts:
+        summary = ", ".join(f"{kind} ({counts[kind]})" for kind in kinds.values() if counts[kind])
+        st.markdown(f"**Histórico municipal.** O catálogo integrado registra {summary}. "
+                    "Consulte Acontecimentos registrados para ver as datas e os documentos. "
+                    f"[Atlas Digital de Desastres · MIDR]({ATLAS_MIDR})")
+    elif has_midr:
+        st.caption(f"O catálogo integrado não trouxe registros dessas tipologias para o município. [MIDR]({ATLAS_MIDR})")
+
+    st.markdown("**Drenagem urbana.** Durante chuva intensa, ruas e outras superfícies impermeáveis podem "
+                "concentrar a água mais depressa do que a rede pluvial consegue escoar, especialmente em pontos baixos. "
+                "[Defesa Civil do Ceará](https://www.defesacivil.ce.gov.br/como-agir-em-caso-de-desastres/inundacao/)")
+    st.caption("A síntese cobre todo o município. A causa de um episódio específico exige dados locais de chuva, "
+               "nível dos rios, drenagem e registros de campo.")
 
 
-def map_figure(boundary, station, flood, streets, neighborhoods, waterways, highlighted, viewport,
-               hydro_event_count=0):
+def map_figure(boundary, station, flood, streets, neighborhoods, waterways, highlighted, viewport):
     figure = go.Figure()
     if boundary:
         for feature in boundary["features"]:
@@ -149,8 +192,7 @@ def map_figure(boundary, station, flood, streets, neighborhoods, waterways, high
             figure.add_trace(go.Scattermap(
                 lon=longitude, lat=latitude, mode="lines", fill="toself",
                 fillcolor="rgba(60,147,126,.08)",
-                line=dict(color=HYDRO_EVENTS_COLOR if hydro_event_count else "#287763",
-                          width=3 if hydro_event_count else 2),
+                line=dict(color="#287763", width=2),
                 name="Limite municipal · IBGE", hoverinfo="skip",
             ))
     if flood:
@@ -199,9 +241,8 @@ def map_figure(boundary, station, flood, streets, neighborhoods, waterways, high
     return figure
 
 
-def map_legend(streets, neighborhoods, flood, station, waterways, hydro_event_count=0):
-    items = [("Limite municipal · com ocorrências no período", HYDRO_EVENTS_COLOR, True)] if hydro_event_count else [
-        ("Limite municipal", "#287763", True)]
+def map_legend(streets, neighborhoods, flood, station, waterways):
+    items = [("Limite municipal", "#287763", True)]
     if streets:
         items.append(("Ruas · faces de quadra", "#717d85", True))
     if neighborhoods:
@@ -350,7 +391,6 @@ records = sorted((item for item in [*((official_events or {}).get("ocorrencias",
                   if item["municipio"] == code), key=lambda item: item["inicio"], reverse=True)
 today = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
 last_documented = records[0] if records else None
-hydro_records = [item for item in records if item["tipo"].casefold().startswith(("alaga", "inunda", "enxurr"))]
 default_day = date.fromisoformat(last_documented["inicio"]) if last_documented else today
 with date_control:
     dates = st.date_input("Data da pesquisa", value=(default_day, default_day),
@@ -358,7 +398,6 @@ with date_control:
                           format="DD/MM/YYYY", key=f"event-dates-{code}")
     event_interval = (dates[0], dates[-1]) if dates else None
     st.caption("Escolha um dia ou duas datas para consultar um intervalo.")
-hydro_period = consultar(hydro_records, code, *event_interval) if event_interval else []
 dataset = (load_asset("observatorio.json") or {}) if is_sjc else {}
 atlas = (load_asset("atlas_oficial.json") or {}) if is_sjc else {}
 original_capture = atlas.get("cemaden")
@@ -395,11 +434,9 @@ with territory:
         city_layers = {"Ruas": streets, "Bairros": neighborhoods, "Rios e córregos": waterways,
                        "Suscetibilidade a inundação": flood}
         available = [name for name, layer in city_layers.items() if layer and layer.get("features")]
-        visible = st.multiselect("Camadas do mapa", [*available, HYDRO_EVENTS_LAYER],
-                                 default=[*available, HYDRO_EVENTS_LAYER], key=f"map-layers-{code}",
+        visible = st.multiselect("Camadas do mapa", available,
+                                 default=available, key=f"map-layers-{code}",
                                  placeholder="Selecione as camadas")
-        show_hydro_records = HYDRO_EVENTS_LAYER in visible
-        hydro_event_count = len(hydro_period) if show_hydro_records and boundary else 0
         shown_streets = streets if "Ruas" in visible else None
         shown_neighborhoods = neighborhoods if "Bairros" in visible else None
         shown_flood = flood if "Suscetibilidade a inundação" in visible else None
@@ -419,17 +456,10 @@ with territory:
                 ]}
         viewport = urban_view if zoom_to == "Área urbana" else city["center"]
         st.plotly_chart(map_figure(boundary, station, shown_flood, shown_streets, shown_neighborhoods,
-                                   shown_waterways, highlighted, viewport, hydro_event_count),
+                                   shown_waterways, highlighted, viewport),
                         key=f"map-{code}-{zoom_to}", width="stretch", theme=None,
                         config={"scrollZoom": True, "displaylogo": False})
-        map_legend(shown_streets, shown_neighborhoods, shown_flood, station, shown_waterways, hydro_event_count)
-        if show_hydro_records:
-            if event_interval:
-                st.caption(f"Registros de alagamento, inundação e enxurrada · {len(hydro_period)} no período "
-                           f"selecionado e {len(hydro_records)} no catálogo do município.")
-            else:
-                st.caption("Selecione datas no calendário para consultar os registros no mapa.")
-            st.caption("O destaque usa o limite municipal. Consulte Acontecimentos registrados para ver as fontes e datas.")
+        map_legend(shown_streets, shown_neighborhoods, shown_flood, station, shown_waterways)
         if interpretation:
             st.markdown("**Principais cursos d’água**")
             source_title, source_url = interpretation["courses_source"]
@@ -545,13 +575,9 @@ with analysis:
                 if scale == "Mês":
                     st.caption("Um mês aparece com total quando está inteiramente selecionado e tem todas as horas válidas.")
 
-    if interpretation:
-        with st.container(border=True):
-            st.subheader("Por que a área pode inundar?")
-            st.caption("Análise elaborada com IA a partir das fontes oficiais indicadas.")
-            for title, description in interpretation["findings"]:
-                st.markdown(f"**{title}.** {description}")
-            st.caption(interpretation["limit"])
+    with st.container(border=True):
+        show_flood_analysis(selected, interpretation, flood, waterways, records, bool(official_events),
+                            state_layer_failures)
 
 with st.expander("Fontes e metodologia"):
     st.markdown(f"**Cemaden** · Acumulados brutos de pluviômetros publicados em UTC. O painel mostra "
