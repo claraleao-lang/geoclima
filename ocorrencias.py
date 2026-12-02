@@ -12,7 +12,7 @@ from geoclima import DATA
 ATLAS_MIDR = "https://atlasdigital.mdr.gov.br/paginas/downloads.xhtml"
 ARQUIVO_MIDR = "https://atlasdigital.mdr.gov.br/arquivos/2026/BD_Atlas_1991_2025_v1.1_2026.08.06_Consolidado.csv"
 PERIODO_MIDR = (1991, 2025)
-MUNICIPIOS = {"3549904", "3120508"}
+MUNICIPIOS_PILOTO = {"3549904", "3120508"}
 REGISTROS_2026 = [
     {
         "municipio": "3549904", "inicio": "2026-01-16", "fim": "2026-01-16",
@@ -57,7 +57,7 @@ def importar(csv_path):
             raise ValueError("O CSV precisa conter os campos do Atlas Digital do MIDR.")
         for row in reader:
             code = row["Cod_IBGE_Mun"].strip()
-            if code not in MUNICIPIOS:
+            if not (code.isdecimal() and len(code) == 7 and code.startswith("35")) and code != "3120508":
                 continue
             stamp = datetime.strptime(row["Data_Evento"].strip(), "%d/%m/%Y").date()
             if not PERIODO_MIDR[0] <= stamp.year <= PERIODO_MIDR[1]:
@@ -74,8 +74,8 @@ def importar(csv_path):
                 "protocolo": protocol, "fonte": "Atlas Digital de Desastres no Brasil · MIDR",
                 "url": ATLAS_MIDR,
             })
-    if {item["municipio"] for item in registros} != MUNICIPIOS:
-        raise ValueError("A importação precisa retornar registros para os dois municípios.")
+    if not MUNICIPIOS_PILOTO.issubset({item["municipio"] for item in registros}):
+        raise ValueError("A importação precisa incluir os municípios do piloto.")
     return sorted(registros, key=lambda item: item["inicio"], reverse=True)
 
 

@@ -14,11 +14,12 @@ from dados_atlas import CLASSES, HOURS, SGB_LAYER
 from cartografia import BAIRROS_IBGE, RUAS_IBGE
 from geoclima import CEMADEN, DATA, IBGE, INMET, SGB, summarize
 from hidrografia import ANA, ANA_METADATA, HYDRO_COLOR
+from municipios_sp import MALHA_SP
 from ocorrencias import ATLAS_MIDR, PERIODO_MIDR, REGISTROS_2026, consultar
 
 CRISTINA_IBGE = "https://www.ibge.gov.br/cidades-e-estados/mg/cristina.html"
 GEOSANJA = "https://geo.sjc.sp.gov.br/"
-CITIES = {
+PILOT_CITIES = {
     "São José dos Campos · SP": {
         "code": "3549904", "boundary": "limite_ibge.geojson", "ibge": IBGE,
         "population": "697.054", "area": "1.099,494", "center": (-23.08, -45.90, 8.8),
@@ -258,18 +259,21 @@ def show_events(records, code, interval, has_midr):
         st.caption("Os documentos municipais e estaduais selecionados estão disponíveis. A base consolidada do MIDR ainda não foi carregada.")
 
 
+state_cities = load_asset("municipios_sp_2025.json.gz") or {}
+cities = dict(sorted((state_cities | PILOT_CITIES).items()))
 location_control, date_control = st.columns([1.08, 1], gap="medium")
 with location_control:
-    selected = st.selectbox("Município", list(CITIES))
-city = CITIES[selected]
+    names = list(cities)
+    selected = st.selectbox("Município", names, index=names.index("São José dos Campos · SP"))
+city = cities[selected]
 code = city["code"]
 is_sjc = code == "3549904"
 official_events = load_asset("ocorrencias_midr.json")
 records = sorted([*((official_events or {}).get("ocorrencias", [])), *REGISTROS_2026],
                  key=lambda item: item["inicio"], reverse=True)
-last_documented = next(item for item in records if item["municipio"] == code)
-default_day = date.fromisoformat(last_documented["inicio"])
 today = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+last_documented = next((item for item in records if item["municipio"] == code), None)
+default_day = date.fromisoformat(last_documented["inicio"]) if last_documented else today
 with date_control:
     dates = st.date_input("Data da pesquisa", value=(default_day, default_day),
                           min_value=date(PERIODO_MIDR[0], 1, 1), max_value=max(today, default_day),
@@ -282,23 +286,27 @@ capture = atlas.get("cemaden")
 if capture:
     captured_day = date.fromisoformat(capture["data_utc"])
 flood = atlas.get("sgb", {}).get("geometria")
-boundary = dataset.get("limite") or load_asset(city["boundary"])
+boundary = dataset.get("limite") or city.get("limite")
+if boundary is None:
+    boundary = load_asset(city["boundary"])
 streets = load_asset(f"{code}-ruas.geojson.gz")
 neighborhoods = load_asset(f"{code}-bairros.geojson.gz")
 waterways = load_asset(f"{code}-rios.geojson.gz")
-interpretation = ANALYSES[code]
+interpretation = ANALYSES.get(code)
 station = dataset.get("estacao")
 
 territory, analysis = st.columns([1.13, 1], gap="medium")
 with territory:
     with st.container(border=True):
         st.subheader("Mapa do território")
-        zoom_to = st.radio("Enquadramento", ["Área urbana", "Município inteiro"],
-                           horizontal=True, key=f"view-{code}")
+        zoom_to = "Município inteiro"
+        if "urban" in city:
+            zoom_to = st.radio("Enquadramento", ["Área urbana", "Município inteiro"],
+                               horizontal=True, key=f"view-{code}")
         city_layers = {"Ruas": streets, "Bairros": neighborhoods, "Rios e córregos": waterways,
                        "Suscetibilidade a inundação": flood}
         available = [name for name, layer in city_layers.items() if layer and layer.get("features")]
-        visible = st.multiselect("Camadas do mapa", available, default=available, key=f"layers-{code}")
+        visible = st.multiselect("Camadas do mapa", available, default=available, key=f"layers-{code}") if available else []
         shown_streets = streets if "Ruas" in visible else None
         shown_neighborhoods = neighborhoods if "Bairros" in visible else None
         shown_flood = flood if "Suscetibilidade a inundação" in visible else None
@@ -322,21 +330,28 @@ with territory:
                         key=f"map-{code}-{zoom_to}", width="stretch", theme=None,
                         config={"scrollZoom": True, "displaylogo": False})
         map_legend(shown_streets, shown_neighborhoods, shown_flood, station, shown_waterways)
-        st.markdown("**Principais cursos d’água**")
-        source_title, source_url = interpretation["courses_source"]
-        st.markdown(f"{interpretation['courses']} [{source_title}]({source_url})")
-        st.caption("Cartografia de referência · IBGE. Faces de ruas e bairros do Censo 2022, onde disponíveis.")
-        if "Bairros" not in available:
+        if interpretation:
+            st.markdown("**Principais cursos d’água**")
+            source_title, source_url = interpretation["courses_source"]
+            st.markdown(f"{interpretation['courses']} [{source_title}]({source_url})")
+            st.caption("Cartografia de referência · IBGE. Faces de ruas e bairros do Censo 2022, onde disponíveis.")
+        else:
+            st.caption("Limite municipal simplificado · Malha Municipal Digital do IBGE, 2025.")
+        if interpretation and "Bairros" not in available:
             if is_sjc:
                 st.caption(f"Divisas de bairro indisponíveis na malha consultada do IBGE. [Portal GeoSanja]({GEOSANJA})")
             else:
                 st.caption("Divisas de bairro indisponíveis na malha consultada do IBGE.")
-        if not is_sjc:
+        if code == "3120508":
             st.caption("A camada de suscetibilidade a inundação consultada no SGB não retornou polígonos para Cristina.")
-        population, area = st.columns(2)
-        population.metric("População · Censo 2022", city["population"])
-        area.metric("Área do município · 2025", f"{city['area']} km²")
-        st.markdown(f"[Perfil municipal no IBGE]({city['ibge']})")
+        if "population" in city:
+            population, area = st.columns(2)
+            population.metric("População · Censo 2022", city["population"])
+            area.metric("Área do município · 2025", f"{city['area']} km²")
+            st.markdown(f"[Perfil municipal no IBGE]({city['ibge']})")
+        else:
+            st.metric("Área do município · 2025", f"{city['area']} km²")
+            st.markdown(f"[Malha Municipal do IBGE · São Paulo]({MALHA_SP})")
 
 with analysis:
     with st.container(border=True):
@@ -388,21 +403,26 @@ with analysis:
                 if scale == "Mês":
                     st.caption("Um mês aparece com total quando está inteiramente selecionado e tem todas as horas válidas.")
 
-    with st.container(border=True):
-        st.subheader("Por que a área pode inundar?")
-        st.caption("Análise elaborada com IA a partir das fontes oficiais indicadas.")
-        for title, description in interpretation["findings"]:
-            st.markdown(f"**{title}.** {description}")
-        st.caption(interpretation["limit"])
+    if interpretation:
+        with st.container(border=True):
+            st.subheader("Por que a área pode inundar?")
+            st.caption("Análise elaborada com IA a partir das fontes oficiais indicadas.")
+            for title, description in interpretation["findings"]:
+                st.markdown(f"**{title}.** {description}")
+            st.caption(interpretation["limit"])
 
 with st.expander("Fontes e metodologia"):
     st.markdown(f"**MIDR / S2iD** · Histórico municipal consolidado de 1991 a 2025, filtrado pela data "
                 f"do evento. Documentos oficiais selecionados complementam o ano de 2026. "
                 f"[Base pública do Atlas Digital]({ATLAS_MIDR})")
-    st.markdown(f"**IBGE** · Limite municipal simplificado via API, população do Censo 2022 e área territorial "
-                f"de 2025. As faces de logradouros representam trechos de quadra levantados no censo. "
-                f"A cobertura varia fora das áreas urbanizadas. [Perfil municipal]({city['ibge']}) · "
-                f"[Logradouros]({RUAS_IBGE}) · [Bairros]({BAIRROS_IBGE})")
+    if interpretation:
+        st.markdown(f"**IBGE** · Limite municipal simplificado via API, população do Censo 2022 e área territorial "
+                    f"de 2025. As faces de logradouros representam trechos de quadra levantados no censo. "
+                    f"A cobertura varia fora das áreas urbanizadas. [Perfil municipal]({city['ibge']}) · "
+                    f"[Logradouros]({RUAS_IBGE}) · [Bairros]({BAIRROS_IBGE})")
+    else:
+        st.markdown(f"**IBGE** · Limite municipal simplificado e área territorial da Malha Municipal "
+                    f"Digital de 2025. [Dados territoriais]({MALHA_SP})")
     if waterways:
         if waterways.get("fonte") == ANA:
             st.markdown(f"**ANA** · Base Hidrográfica Ottocodificada Multiescalas, versão 6.2.4, "
@@ -419,7 +439,7 @@ with st.expander("Fontes e metodologia"):
 - **SGB/CPRM** · Camada vetorial de suscetibilidade a inundação com ano 2019 no atributo do serviço. Geometria simplificada na consulta para visualização. Classes oficiais para análise territorial em escala de planejamento. [Camada oficial]({SGB_LAYER}) · [Carta municipal de 2015]({SGB})
 - **Prefeitura e IPT** · O PMRR (relatório de 2025, aprovado em março de 2026) embasa a análise de inundações. O mapa exibe a camada de suscetibilidade do SGB de 2019. [Relatório técnico]({PMRR_SJC}) · [Decreto de aprovação]({DECRETO_SJC})
 """)
-    else:
+    elif code == "3120508":
         st.markdown(f"**Cristina** · O decreto municipal de novembro documenta a inundação do Rio Lambari. "
                     f"O decreto estadual de janeiro registra um episódio anterior de enxurradas. "
                     f"[Decreto municipal de novembro]({DECRETO_CRISTINA_NOV}) · "

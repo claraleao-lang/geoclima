@@ -17,7 +17,13 @@ filtros, com a data, a tipologia e a fonte. A consulta abre no registro municipa
 mais recente do recorte. Para experimentar, selecione **Cristina** em
 **24/11/2026** ou **São José dos Campos** em **27/01/2026**.
 
-O histórico reúne os registros dos dois municípios na edição 1991–2025 do
+O seletor inclui os 645 municípios de São Paulo, além de Cristina (MG).
+Os mapas estaduais usam limites simplificados e áreas oficiais de 2025.
+As camadas detalhadas e análises locais ficam disponíveis nos perfis do piloto.
+Para refazer a malha paulista, baixe o ZIP do IBGE e execute
+`.\.venv\Scripts\python.exe municipios_sp.py data/raw/SP_Municipios_2025.zip`.
+
+O histórico reúne registros de São Paulo e de Cristina na edição 1991–2025 do
 [Atlas Digital do MIDR](https://atlasdigital.mdr.gov.br/paginas/downloads.xhtml)
 e documentos oficiais selecionados de 2026. Para refazer a importação da edição
 vigente do projeto, baixe o CSV e execute
